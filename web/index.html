@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Remote Screen Viewer</title>
+    <style>
+        body { 
+            margin: 0; 
+            padding: 20px; 
+            background: #1e1e1e; 
+            color: white; 
+            font-family: Arial, sans-serif; 
+        }
+        .container { 
+            max-width: 1200px; 
+            margin: 0 auto; 
+        }
+        .header { 
+            text-align: center; 
+            margin-bottom: 20px; 
+        }
+        .screen-container { 
+            background: #2d2d2d; 
+            padding: 10px; 
+            border-radius: 8px; 
+            box-shadow: 0 4px 20px rgba(0,0,0,0.3); 
+            margin-bottom: 20px;
+            position: relative;
+        }
+        #screenCanvas { 
+            max-width: 100%; 
+            height: auto; 
+            display: block; 
+            margin: 0 auto; 
+            border: 2px solid #444;
+            border-radius: 4px;
+            background: #000;
+        }
+        .stats { 
+            margin-top: 10px; 
+            padding: 15px; 
+            background: #252525; 
+            border-radius: 8px; 
+            font-family: 'Courier New', monospace; 
+            font-size: 14px;
+        }
+        .stat-row {
+            display: flex;
+            justify-content: space-between;
+            margin: 5px 0;
+        }
+        .stat-value {
+            color: #4CAF50;
+            font-weight: bold;
+        }
+        .controls { 
+            margin: 20px 0; 
+            text-align: center;
+        }
+        button { 
+            padding: 10px 20px; 
+            margin: 5px; 
+            border: none; 
+            border-radius: 6px; 
+            cursor: pointer; 
+            font-size: 14px;
+            font-weight: bold;
+            transition: all 0.3s;
+        }
+        #connectBtn { 
+            background: #4CAF50; 
+            color: white; 
+        }
+        #connectBtn:hover { 
+            background: #45a049; 
+        }
+        #connectBtn:disabled { 
+            background: #666; 
+            cursor: not-allowed;
+        }
+        #disconnectBtn { 
+            background: #f44336; 
+            color: white; 
+        }
+        #disconnectBtn:hover { 
+            background: #da190b; 
+        }
+        #disconnectBtn:disabled { 
+            background: #666; 
+            cursor: not-allowed;
+        }
+        .status { 
+            padding: 10px; 
+            border-radius: 6px; 
+            margin: 10px 0;
+            text-align: center;
+            font-weight: bold;
+        }
+        .connected { 
+            background: #4CAF50; 
+        }
+        .disconnected { 
+            background: #f44336; 
+        }
+        .quality-controls {
+            margin: 15px 0;
+        }
+        .quality-btn {
+            background: #2196F3;
+            color: white;
+        }
+        .quality-btn:hover {
+            background: #0b7dda;
+        }
+        .quality-btn.active {
+            background: #0d47a1;
+        }
+        .transmission-info {
+            background: #333;
+            padding: 8px;
+            border-radius: 4px;
+            margin: 5px 0;
+            font-size: 12px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🖥️ Remote Screen Viewer</h1>
+        </div>
+        
+        <div class="controls">
+            <button id="connectBtn">Connect</button>
+            <button id="disconnectBtn" disabled>Disconnect</button>
+            
+            <div class="quality-controls">
+                <button class="quality-btn" data-quality="high">High Quality</button>
+                <button class="quality-btn active" data-quality="medium">Medium Quality</button>
+                <button class="quality-btn" data-quality="low">Low Quality</button>
+            </div>
+            
+            <div id="status" class="status disconnected">Disconnected</div>
+        </div>
+        
+        <div class="screen-container">
+            <canvas id="screenCanvas" width="960" height="540"></canvas>
+            <div class="transmission-info">
+                Transmission Mode: <span id="transmissionMode">Full Frame</span> | 
+                Frame Type: <span id="frameType">-</span>
+            </div>
+        </div>
+        
+        <div class="stats">
+            <div class="stat-row">
+                <span>Connection Status:</span>
+                <span id="connectionStatus" class="stat-value">Disconnected</span>
+            </div>
+            <div class="stat-row">
+                <span>Frame Rate:</span>
+                <span id="fps" class="stat-value">0 FPS</span>
+            </div>
+            <div class="stat-row">
+                <span>Resolution:</span>
+                <span id="resolution" class="stat-value">-</span>
+            </div>
+            <div class="stat-row">
+                <span>Data Size:</span>
+                <span id="dataSize" class="stat-value">-</span>
+            </div>
+            <div class="stat-row">
+                <span>Compression Ratio:</span>
+                <span id="compressionRatio" class="stat-value">-</span>
+            </div>
+            <div class="stat-row">
+                <span>Latency:</span>
+                <span id="latency" class="stat-value">- ms</span>
+            </div>
+            <div class="stat-row">
+                <span>Frames Received:</span>
+                <span id="framesReceived" class="stat-value">0</span>
+            </div>
+            <div class="stat-row">
+                <span>Frame Type:</span>
+                <span id="frameTypeStat" class="stat-value">-</span>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        class ScreenClient {
+            constructor() {
+                this.ws = null;
+                this.isConnected = false;
+                this.frameCount = 0;
+                this.lastFrameTime = 0;
+                this.fps = 0;
+                this.stats = {
+                    totalBytes: 0,
+                    framesReceived: 0
+                };
+                this.lastMetadata = null;
+                this.canvas = null;
+                this.ctx = null;
+                
+                this.initializeElements();
+                this.initializeEventListeners();
+                this.initializeCanvas();
+            }
+            
+            initializeElements() {
+                this.canvas = document.getElementById('screenCanvas');
+                this.ctx = this.canvas.getContext('2d');
+                this.statusSpan = document.getElementById('status');
+                this.connectionStatus = document.getElementById('connectionStatus');
+                this.fpsSpan = document.getElementById('fps');
+                this.resolutionSpan = document.getElementById('resolution');
+                this.dataSizeSpan = document.getElementById('dataSize');
+                this.compressionRatioSpan = document.getElementById('compressionRatio');
+                this.latencySpan = document.getElementById('latency');
+                this.framesReceivedSpan = document.getElementById('framesReceived');
+                this.frameTypeStat = document.getElementById('frameTypeStat');
+                this.transmissionMode = document.getElementById('transmissionMode');
+                this.frameTypeDisplay = document.getElementById('frameType');
+                this.connectBtn = document.getElementById('connectBtn');
+                this.disconnectBtn = document.getElementById('disconnectBtn');
+                this.qualityBtns = document.querySelectorAll('.quality-btn');
+            }
+            
+            initializeCanvas() {
+                // 设置初始背景
+                this.ctx.fillStyle = '#000';
+                this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+                this.ctx.fillStyle = '#fff';
+                this.ctx.font = '16px Arial';
+                this.ctx.fillText('Waiting for connection...', 20, 30);
+            }
+            
+            initializeEventListeners() {
+                this.connectBtn.addEventListener('click', () => this.connect());
+                this.disconnectBtn.addEventListener('click', () => this.disconnect());
+                
+                this.qualityBtns.forEach(btn => {
+                    btn.addEventListener('click', (e) => this.setQuality(e.target.dataset.quality));
+                });
+            }
+            
+            async connect() {
+                try {
+                    // 获取当前页面的主机名和端口，自动构建WebSocket地址
+                    const wsHost = window.location.hostname;
+                    const wsUrl = `ws://${wsHost}:8765`;
+                    this.ws = new WebSocket(wsUrl);
+                    console.log('Connecting to:', wsUrl);
+                    
+                    // 设置二进制类型
+                    this.ws.binaryType = 'arraybuffer';
+                    
+                    this.ws.onopen = () => {
+                        this.isConnected = true;
+                        this.updateUI();
+                        console.log('WebSocket connection established');
+                    };
+                    
+                    this.ws.onmessage = (event) => {
+                        this.handleMessage(event);
+                    };
+                    
+                    this.ws.onclose = () => {
+                        this.isConnected = false;
+                        this.updateUI();
+                        console.log('WebSocket connection closed');
+                    };
+                    
+                    this.ws.onerror = (error) => {
+                        console.error('WebSocket error:', error);
+                        this.isConnected = false;
+                        this.updateUI();
+                        alert('Connection failed: ' + error.message);
+                    };
+                    
+                } catch (error) {
+                    console.error('Connection failed:', error);
+                    alert('Connection failed: ' + error.message);
+                }
+            }
+            
+            disconnect() {
+                if (this.ws) {
+                    this.ws.close();
+                    this.ws = null;
+                }
+                this.isConnected = false;
+                this.updateUI();
+                
+                // 清空画布
+                this.initializeCanvas();
+            }
+            
+            handleMessage(event) {
+                if (typeof event.data === 'string') {
+                    // 文本消息：元数据
+                    const metadata = JSON.parse(event.data);
+                    this.lastMetadata = metadata;
+                    
+                    if (metadata.type === 'connected') {
+                        console.log(metadata.message);
+                        return;
+                    }
+                    
+                    // 等待对应的二进制图像数据
+                } else {
+                    // 二进制消息：图像数据
+                    if (this.lastMetadata) {
+                        this.processImageData(event.data, this.lastMetadata);
+                        this.lastMetadata = null;
+                    }
+                }
+            }
+            
+            async processImageData(binaryData, metadata) {
+                try {
+                    this.stats.framesReceived++;
+                    this.stats.totalBytes += binaryData.byteLength;
+                    
+                    // 解码并显示图像
+                    await this.decodeAndDisplayImage(binaryData, metadata);
+                    
+                    // 更新统计信息
+                    this.updateStatistics(metadata, binaryData.byteLength);
+                    
+                } catch (error) {
+                    console.error('Image processing error:', error);
+                }
+            }
+            
+            async decodeAndDisplayImage(binaryData, metadata) {
+                try {
+                    const arrayBuffer = binaryData;
+                    
+                    let imageData;
+                    if (metadata.compressed !== false) {
+                        imageData = await this.decompressGzip(arrayBuffer);
+                    } else {
+                        imageData = new Uint8Array(arrayBuffer);
+                    }
+                    
+                    // 创建Blob URL
+                    const blob = new Blob([imageData], { type: 'image/jpeg' });
+                    const imageUrl = URL.createObjectURL(blob);
+                    
+                    // 创建Image对象
+                    const img = new Image();
+                    
+                    img.onload = () => {
+                        if (metadata.frame_type === 'full') {
+                            // 全帧：直接绘制
+                            this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+                            this.ctx.drawImage(img, 0, 0, this.canvas.width, this.canvas.height);
+                            this.transmissionMode.textContent = 'Full Frame';
+                        } else if (metadata.frame_type === 'diff') {
+                            // 差分帧：只更新变化区域
+                            if (metadata.width > 0 && metadata.height > 0) {
+                                this.ctx.drawImage(
+                                    img, 
+                                    metadata.x, 
+                                    metadata.y, 
+                                    metadata.width, 
+                                    metadata.height
+                                );
+                            }
+                            this.transmissionMode.textContent = 'Incremental';
+                        }
+                        
+                        this.frameTypeDisplay.textContent = metadata.frame_type.toUpperCase();
+                        this.frameTypeStat.textContent = metadata.frame_type.toUpperCase();
+                        
+                        URL.revokeObjectURL(imageUrl);
+                        
+                        // 计算FPS
+                        this.calculateFPS();
+                    };
+                    
+                    img.src = imageUrl;
+                    
+                } catch (error) {
+                    console.error('Image decoding error:', error);
+                }
+            }
+            
+            async decompressGzip(arrayBuffer) {
+                // 使用浏览器的DecompressionStream API
+                if ('DecompressionStream' in window) {
+                    const ds = new DecompressionStream('gzip');
+                    const decompressedStream = new Response(arrayBuffer).body.pipeThrough(ds);
+                    return new Uint8Array(await new Response(decompressedStream).arrayBuffer());
+                } else {
+                    // 降级方案：提示用户使用现代浏览器
+                    throw new Error('Your browser does not support gzip decompression. Please use a modern browser.');
+                }
+            }
+            
+            calculateFPS() {
+                const now = performance.now();
+                this.frameCount++;
+                
+                if (this.lastFrameTime === 0) {
+                    this.lastFrameTime = now;
+                }
+                
+                if (now - this.lastFrameTime >= 1000) {
+                    this.fps = this.frameCount;
+                    this.frameCount = 0;
+                    this.lastFrameTime = now;
+                }
+            }
+            
+            updateStatistics(metadata, dataSize) {
+                this.connectionStatus.textContent = this.isConnected ? 'Connected' : 'Disconnected';
+                this.fpsSpan.textContent = this.fps + ' FPS';
+                this.resolutionSpan.textContent = metadata.resolution || '-';
+                this.dataSizeSpan.textContent = this.formatBytes(dataSize);
+                this.framesReceivedSpan.textContent = this.stats.framesReceived;
+                
+                if (metadata.timestamp) {
+                    const latency = (Date.now() / 1000 - metadata.timestamp) * 1000;
+                    this.latencySpan.textContent = latency.toFixed(1) + ' ms';
+                }
+                
+                // 简化压缩比显示
+                if (dataSize > 0) {
+                    const estimatedOriginalSize = dataSize * 3; // 估算原始大小
+                    const ratio = (1 - dataSize / estimatedOriginalSize) * 100;
+                    this.compressionRatioSpan.textContent = ratio.toFixed(1) + '%';
+                }
+            }
+            
+            updateUI() {
+                this.statusSpan.textContent = this.isConnected ? 'Connected' : 'Disconnected';
+                this.statusSpan.className = this.isConnected ? 'status connected' : 'status disconnected';
+                this.connectBtn.disabled = this.isConnected;
+                this.disconnectBtn.disabled = !this.isConnected;
+            }
+            
+            setQuality(quality) {
+                // 更新激活按钮
+                this.qualityBtns.forEach(btn => btn.classList.remove('active'));
+                event.target.classList.add('active');
+                
+                // 发送质量设置到服务器
+                if (this.ws && this.isConnected) {
+                    this.ws.send(JSON.stringify({
+                        action: 'set_quality',
+                        quality: quality
+                    }));
+                }
+                
+                console.log('Quality set to:', quality);
+            }
+            
+            formatBytes(bytes) {
+                if (bytes === 0) return '0 B';
+                const k = 1024;
+                const sizes = ['B', 'KB', 'MB', 'GB'];
+                const i = Math.floor(Math.log(bytes) / Math.log(k));
+                return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+            }
+        }
+        
+        // 页面加载时初始化客户端
+        document.addEventListener('DOMContentLoaded', () => {
+            window.screenClient = new ScreenClient();
+        });
+    </script>
+</body>
+</html>
